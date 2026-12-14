@@ -42,3 +42,28 @@ export type DictationPhase =
   | "transcribing"
   | "review"
   | "error";
+
+/** An entry in the author's personal dictation dictionary. */
+export interface DictationTerm {
+  id: string;
+  /** What the engine wrote; null for a vocabulary-only term. */
+  heard: string | null;
+  correct: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DictationTermInput {
+  heard?: string | null;
+  correct: string;
+}
+
+/** A correction the author typed during review, detected by diffing. */
+export interface LearnedCorrection {
+  heard: string;
+  correct: string;
+}
+
+export interface DictationDictionaryProps {
+  onClose: () => void;
+}

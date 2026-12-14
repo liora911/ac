@@ -2270,6 +2270,34 @@
     "suggestionOutdated": "The original text was edited, so this fix no longer applies",
     "buttonTitle": "AI Dictation",
     "speakToSeePreview": "Speak into your microphone — your words will appear here as you talk.",
+    "dictionary": {
+      "button": "Dictionary",
+      "title": "Personal Dictionary",
+      "subtitle": "Names and terms the dictation should always spell your way.",
+      "back": "Back to dictation",
+      "heardLabel": "What gets transcribed (optional)",
+      "heardPlaceholder": "The wrong form, as it appears",
+      "correctLabel": "Correct spelling",
+      "correctPlaceholder": "How it should be written",
+      "add": "Add",
+      "addHint": "With a wrong form, it is replaced automatically every time. Without one, the term is simply taught to the transcription so it is recognised correctly.",
+      "save": "Save",
+      "edit": "Edit",
+      "delete": "Delete",
+      "search": "Search the dictionary…",
+      "noMatches": "No matching terms",
+      "empty": "The dictionary is empty. Add a term above — or simply fix a word in a transcript, and it will be remembered.",
+      "loading": "Loading the dictionary…",
+      "loadFailed": "Could not load the dictionary.",
+      "saveFailed": "Could not save to the dictionary.",
+      "deleteFailed": "Could not delete the term.",
+      "duplicate": "That wrong form already has a correction in the dictionary.",
+      "vocabularyOnly": "Term",
+      "learningTitle": "Learning from your corrections",
+      "learningHint": "These will be saved to your dictionary when you insert the text, and fixed automatically from now on.",
+      "dontSave": "Don't save this one",
+      "learned": "{count} corrections saved to your dictionary"
+    },
     "tooltip": {
       "close": "Close the dictation window (Esc)",
       "language": "Language you'll be speaking. Auto lets the model detect it.",
@@ -2281,7 +2309,8 @@
       "cancel": "Discard this session and close",
       "recordAgain": "Throw away this transcript and record a new one",
       "discardTranscript": "Discard this transcript without inserting",
-      "insertIntoArticle": "Add this text to your article at the cursor"
+      "insertIntoArticle": "Add this text to your article at the cursor",
+      "dictionary": "Your personal dictionary — names and terms the dictation should always get right"
     }
   }
 }

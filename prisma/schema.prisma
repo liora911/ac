@@ -566,3 +566,15 @@ model NewsletterSubscriber {
 
   @@map("newsletter_subscribers")
 }
+
+// Personal dictation dictionary — biases transcription toward the author's
+// vocabulary and auto-fixes recurring mishearings
+model DictationTerm {
+  id        String   @id @default(cuid())
+  heard     String?  @unique // what the engine wrote; null = vocabulary-only term
+  correct   String   // the right spelling
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("dictation_terms")
+}

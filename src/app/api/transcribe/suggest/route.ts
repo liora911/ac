@@ -3,6 +3,10 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth/auth";
 import { ALLOWED_EMAILS } from "@/constants/auth";
 import { rateLimiters, getClientIP } from "@/lib/rate-limit/rate-limit";
+import {
+  buildGlossaryInstructions,
+  loadDictationTerms,
+} from "@/lib/dictation/terms";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -76,6 +80,9 @@ export async function POST(req: Request) {
       );
     }
 
+    const terms = await loadDictationTerms();
+    const glossary = terms.map((term) => term.correct);
+
     const res = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
       headers: {
@@ -87,7 +94,10 @@ export async function POST(req: Request) {
         temperature: 0.2,
         response_format: { type: "json_object" },
         messages: [
-          { role: "system", content: SUGGEST_SYSTEM_PROMPT },
+          {
+            role: "system",
+            content: SUGGEST_SYSTEM_PROMPT + buildGlossaryInstructions(terms),
+          },
           { role: "user", content: text },
         ],
       }),
@@ -124,6 +134,13 @@ export async function POST(req: Request) {
           s.original.trim().length > 0 &&
           s.original !== s.suggested &&
           text.includes(s.original)
+      )
+      // Never offer to "fix" a spelling the author has put in the dictionary
+      .filter(
+        (s) =>
+          !glossary.some(
+            (term) => s.original.includes(term) && !s.suggested.includes(term)
+          )
       )
       .slice(0, MAX_SUGGESTIONS)
       .map((s) => ({

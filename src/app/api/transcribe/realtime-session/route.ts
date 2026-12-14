@@ -3,6 +3,10 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth/auth";
 import { ALLOWED_EMAILS } from "@/constants/auth";
 import { rateLimiters, getClientIP } from "@/lib/rate-limit/rate-limit";
+import {
+  buildTranscriptionPrompt,
+  loadDictationTerms,
+} from "@/lib/dictation/terms";
 
 export const runtime = "nodejs";
 
@@ -49,7 +53,10 @@ export async function POST(req: Request) {
 
     const body = (await req.json().catch(() => ({}))) as RealtimeBody;
     const language = body.language && body.language !== "auto" ? body.language : undefined;
-    const prompt = body.prompt ? body.prompt.slice(0, 500) : undefined;
+    // Live preview gets the same vocabulary as the final transcription
+    const prompt =
+      buildTranscriptionPrompt(await loadDictationTerms(), body.prompt) ||
+      undefined;
 
     // GA Realtime API: mint a browser ephemeral key via /v1/realtime/client_secrets.
     // The session is fully configured here; the browser just opens the WSS and streams audio.

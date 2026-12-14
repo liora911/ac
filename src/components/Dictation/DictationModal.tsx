@@ -14,14 +14,23 @@ import {
   Loader2,
   AlertCircle,
   Volume2,
+  BookOpen,
+  ArrowRight,
 } from "lucide-react";
 import { useTranslation } from "@/contexts/Translation/translation.context";
 import { useNotification } from "@/contexts/NotificationContext";
 import { useRealtimeTranscription } from "@/hooks/useRealtimeTranscription";
+import {
+  useDictationTerms,
+  useSaveDictationTerms,
+} from "@/hooks/useDictationTerms";
+import { detectCorrections } from "@/lib/dictation/learnCorrections";
+import DictationDictionary from "./DictationDictionary";
 import type {
   DictationLanguage,
   DictationModalProps,
   DictationPhase,
+  LearnedCorrection,
   SuggestResponse,
   TranscribeErrorResponse,
   TranscribeResponse,
@@ -74,6 +83,24 @@ export default function DictationModal({
   const [suggestions, setSuggestions] = useState<TranscriptSuggestion[]>([]);
   const [suggestLoading, setSuggestLoading] = useState(false);
   const [suggestDone, setSuggestDone] = useState(false);
+  // The transcript exactly as it arrived — diffed against the author's
+  // edits to learn dictionary corrections
+  const [baseline, setBaseline] = useState("");
+  const [skippedCorrections, setSkippedCorrections] = useState<string[]>([]);
+  const [showDictionary, setShowDictionary] = useState(false);
+
+  const { data: dictionaryTerms } = useDictationTerms(isOpen);
+  const saveDictationTerms = useSaveDictationTerms();
+
+  const learnedCorrections = useMemo<LearnedCorrection[]>(
+    () =>
+      phase === "review"
+        ? detectCorrections(baseline, transcript).filter(
+            (c) => !skippedCorrections.includes(c.heard)
+          )
+        : [],
+    [phase, baseline, transcript, skippedCorrections]
+  );
 
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -164,6 +191,8 @@ export default function DictationModal({
     setSuggestions([]);
     setSuggestLoading(false);
     setSuggestDone(false);
+    setBaseline("");
+    setSkippedCorrections([]);
     finalLiveRef.current = "";
     currentDeltaRef.current = "";
     accumulatedMsRef.current = 0;
@@ -182,6 +211,7 @@ export default function DictationModal({
   useEffect(() => {
     if (isOpen) {
       resetState();
+      setShowDictionary(false);
       setLanguage(defaultLanguage);
     } else {
       teardown();
@@ -388,6 +418,9 @@ export default function DictationModal({
           ? `${transcript.trim()}\n\n${data.text}`
           : data.text;
         setTranscript(combined);
+        setBaseline((prev) =>
+          prev.trim() ? `${prev.trim()}\n\n${data.text}` : data.text
+        );
         setIsPolished(data.polished);
         setLivePreview("");
         setPhase("review");
@@ -443,15 +476,42 @@ export default function DictationModal({
     }
     onApprove(cleaned);
     showSuccess(t("dictation.inserted"));
+    // Remember the author's corrections so the same mistake is fixed
+    // automatically next time
+    if (learnedCorrections.length > 0) {
+      saveDictationTerms.mutate(learnedCorrections, {
+        onSuccess: (saved) =>
+          showSuccess(
+            t("dictation.dictionary.learned").replace(
+              "{count}",
+              String(saved.length)
+            )
+          ),
+        onError: () => showError(t("dictation.dictionary.saveFailed")),
+      });
+    }
     // Stay in the modal, ready for the next dictation — the author often
     // dictates an article in several passes
     teardown();
     resetState();
-  }, [transcript, onApprove, teardown, resetState, showError, showSuccess, t]);
+  }, [
+    transcript,
+    onApprove,
+    teardown,
+    resetState,
+    showError,
+    showSuccess,
+    t,
+    learnedCorrections,
+    saveDictationTerms,
+  ]);
 
   const applySuggestion = useCallback(
     (suggestion: TranscriptSuggestion) => {
       setTranscript((prev) => prev.replace(suggestion.original, suggestion.suggested));
+      // Accepted AI fixes are not the author's own corrections — keep them
+      // out of the dictionary by applying them to the baseline too
+      setBaseline((prev) => prev.replace(suggestion.original, suggestion.suggested));
       setSuggestions((prev) => prev.filter((s) => s !== suggestion));
     },
     []
@@ -462,7 +522,7 @@ export default function DictationModal({
   }, []);
 
   const applyAllSuggestions = useCallback(() => {
-    setTranscript((prev) => {
+    const applyAll = (prev: string) => {
       let next = prev;
       for (const s of suggestions) {
         if (next.includes(s.original)) {
@@ -470,7 +530,9 @@ export default function DictationModal({
         }
       }
       return next;
-    });
+    };
+    setTranscript(applyAll);
+    setBaseline(applyAll);
     setSuggestions([]);
   }, [suggestions]);
 
@@ -489,6 +551,13 @@ export default function DictationModal({
         (target.tagName === "TEXTAREA" ||
           target.tagName === "INPUT" ||
           target.isContentEditable);
+      if (showDictionary) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          setShowDictionary(false);
+        }
+        return;
+      }
       if (e.key === "Escape") {
         if (phase === "recording" || phase === "paused") {
           e.preventDefault();
@@ -513,7 +582,15 @@ export default function DictationModal({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [isOpen, phase, startRecording, stopRecording, resumeRecording, handleClose]);
+  }, [
+    isOpen,
+    phase,
+    showDictionary,
+    startRecording,
+    stopRecording,
+    resumeRecording,
+    handleClose,
+  ]);
 
   if (!isOpen) return null;
 
@@ -567,6 +644,23 @@ export default function DictationModal({
                 </p>
               </div>
             </div>
+            <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowDictionary(true)}
+              title={t("dictation.tooltip.dictionary")}
+              className="flex items-center gap-2 px-3.5 py-2 rounded-full border border-gray-200 dark:border-gray-700 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <BookOpen className="w-4 h-4 text-amber-500" />
+              <span className="hidden sm:inline">
+                {t("dictation.dictionary.button")}
+              </span>
+              {!!dictionaryTerms?.length && (
+                <span className="px-1.5 py-0.5 rounded-full text-xs bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300">
+                  {dictionaryTerms.length}
+                </span>
+              )}
+            </button>
             <button
               type="button"
               onClick={handleClose}
@@ -577,6 +671,7 @@ export default function DictationModal({
             >
               <X className="w-4 h-4 text-gray-500 dark:text-gray-400" />
             </button>
+            </div>
           </div>
 
           {/* Status + settings bar — visible in every phase except transcribing/error */}
@@ -765,9 +860,63 @@ export default function DictationModal({
                   </p>
                 </div>
 
+                <div className="w-full lg:w-96 flex-shrink-0 min-h-0 flex flex-col gap-4 empty:hidden">
+                {/* Corrections the author typed — saved to the dictionary on insert */}
+                {learnedCorrections.length > 0 && (
+                  <div className="shrink-0 max-h-[45%] flex flex-col rounded-xl border border-amber-200 dark:border-amber-800/60 bg-amber-50/60 dark:bg-amber-900/10 overflow-hidden">
+                    <div className="px-4 py-3 border-b border-amber-200 dark:border-amber-800/60 shrink-0">
+                      <span className="flex items-center gap-2 text-sm font-semibold text-gray-800 dark:text-gray-100">
+                        <BookOpen className="w-4 h-4 text-amber-500" />
+                        {t("dictation.dictionary.learningTitle")}
+                        <span className="px-1.5 py-0.5 rounded-full text-xs bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300">
+                          {learnedCorrections.length}
+                        </span>
+                      </span>
+                      <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                        {t("dictation.dictionary.learningHint")}
+                      </p>
+                    </div>
+                    <ul className="min-h-0 overflow-y-auto p-3 space-y-2">
+                      {learnedCorrections.map((c) => (
+                        <li
+                          key={c.heard}
+                          className="flex items-center gap-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm"
+                        >
+                          <div className="flex-1 min-w-0 flex items-center flex-wrap gap-x-2 gap-y-1">
+                            <span
+                              dir="auto"
+                              className="px-1 rounded bg-red-50 dark:bg-red-900/30 text-red-700 dark:text-red-300 line-through decoration-red-400/60 break-words"
+                            >
+                              {c.heard}
+                            </span>
+                            <ArrowRight className="w-3.5 h-3.5 shrink-0 text-gray-400 dark:text-gray-500 rtl:rotate-180" />
+                            <span
+                              dir="auto"
+                              className="px-1 rounded bg-green-50 dark:bg-green-900/30 text-green-700 dark:text-green-300 font-medium break-words"
+                            >
+                              {c.correct}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSkippedCorrections((prev) => [...prev, c.heard])
+                            }
+                            title={t("dictation.dictionary.dontSave")}
+                            aria-label={t("dictation.dictionary.dontSave")}
+                            className="w-7 h-7 shrink-0 rounded-full flex items-center justify-center text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
                 {/* Suggested fixes panel */}
                 {(suggestLoading || suggestions.length > 0 || suggestDone) && (
-                  <div className="w-full lg:w-96 flex-shrink-0 min-h-0 flex flex-col rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 overflow-hidden">
+                  <div className="flex-1 min-h-0 flex flex-col rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 overflow-hidden">
                     <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-gray-700 shrink-0">
                       <span className="flex items-center gap-2 text-sm font-semibold text-gray-800 dark:text-gray-100">
                         <Sparkles className="w-4 h-4 text-amber-500" />
@@ -856,6 +1005,7 @@ export default function DictationModal({
                     </div>
                   </div>
                 )}
+                </div>
               </div>
             )}
           </div>
@@ -997,6 +1147,10 @@ export default function DictationModal({
               </>
             )}
           </div>
+
+          {showDictionary && (
+            <DictationDictionary onClose={() => setShowDictionary(false)} />
+          )}
         </motion.div>
       </motion.div>
     </AnimatePresence>

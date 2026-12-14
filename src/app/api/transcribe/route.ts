@@ -3,6 +3,13 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth/auth";
 import { ALLOWED_EMAILS } from "@/constants/auth";
 import { rateLimiters, getClientIP } from "@/lib/rate-limit/rate-limit";
+import {
+  applyDictationTerms,
+  buildGlossaryInstructions,
+  buildTranscriptionPrompt,
+  loadDictationTerms,
+  type DictationTermPair,
+} from "@/lib/dictation/terms";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -22,7 +29,11 @@ Rules:
 - If the transcript is in Hebrew, output Hebrew. If English, output English. If mixed, preserve the mix.
 - Output only the cleaned transcript. No preamble, no explanation, no quotes around it.`;
 
-async function polishTranscript(text: string, apiKey: string): Promise<string> {
+async function polishTranscript(
+  text: string,
+  apiKey: string,
+  terms: DictationTermPair[]
+): Promise<string> {
   const res = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: {
@@ -33,7 +44,10 @@ async function polishTranscript(text: string, apiKey: string): Promise<string> {
       model: POLISH_MODEL,
       temperature: 0.2,
       messages: [
-        { role: "system", content: POLISH_SYSTEM_PROMPT },
+        {
+          role: "system",
+          content: POLISH_SYSTEM_PROMPT + buildGlossaryInstructions(terms),
+        },
         { role: "user", content: text },
       ],
     }),
@@ -87,7 +101,7 @@ export async function POST(req: Request) {
     const audio = formData.get("audio");
     const language = (formData.get("language") as string | null) || "";
     const polish = formData.get("polish") === "true";
-    const prompt = (formData.get("prompt") as string | null) || "";
+    const contextHint = (formData.get("prompt") as string | null) || "";
 
     if (!(audio instanceof Blob)) {
       return NextResponse.json(
@@ -110,6 +124,11 @@ export async function POST(req: Request) {
 
     const filename =
       audio instanceof File && audio.name ? audio.name : "audio.webm";
+
+    // The author's personal dictionary feeds all three stages: the engine
+    // prompt, the polish pass, and a final deterministic replacement
+    const terms = await loadDictationTerms();
+    const prompt = buildTranscriptionPrompt(terms, contextHint);
 
     const openaiForm = new FormData();
     openaiForm.append("file", audio, filename);
@@ -173,11 +192,15 @@ export async function POST(req: Request) {
       );
     }
 
-    let text = rawText;
+    let text = applyDictationTerms(rawText, terms);
     let polished = false;
     if (polish) {
       try {
-        text = await polishTranscript(rawText, apiKey);
+        // Re-apply afterwards in case the polish pass reintroduced a mishearing
+        text = applyDictationTerms(
+          await polishTranscript(text, apiKey, terms),
+          terms
+        );
         polished = true;
       } catch (err) {
         console.error("Polish pass failed, returning raw:", err);
